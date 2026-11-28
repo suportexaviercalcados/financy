@@ -105,6 +105,7 @@ describe('Papel vendedor e metas', () => {
     expect(bruno.meta).toBeNull()
     expect(bruno.vendido).toBeNull()
     expect(n(bruno.pct)).toBe(50)
+    expect([n(ana.avanco), n(bruno.avanco)]).toEqual([100, 55.6])   // distância relativa à líder: 500 / 900
   })
 
   it('corrida: dono vê os valores de todos', async () => {

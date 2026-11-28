@@ -1,6 +1,6 @@
 // Metas de vendedores: andamento do mês, megaprêmio e corrida.
 // A corrida é ordenada pelo valor vendido. O vendedor só recebe do banco os próprios valores em R$;
-// dos colegas, nome, ordem e % da meta (fn_corrida_vendedores).
+// dos colegas, nome, ordem, % da meta e a distância relativa à líder (fn_corrida_vendedores).
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -18,7 +18,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { traduzirErro } from '@/components/CrudPage'
 
-interface Corredor { user_id: string; nome: string; meta: number | null; vendido: number | null; pct: number; eu: boolean }
+interface Corredor { user_id: string; nome: string; meta: number | null; vendido: number | null; pct: number; eu: boolean; avanco: number }
 interface Premio { descricao: string; pct_minimo: number }
 
 const CORES = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5']
@@ -123,8 +123,8 @@ function PremioCard({ premio, mes }: { premio: Premio | null | undefined; mes: s
 
 /**
  * Pista de corrida por valor vendido. Com `valores` (administração): distância proporcional ao R$ e as três metas
- * de cada um marcadas na própria raia. Sem `valores` (vendedor): só a ordem, em degraus iguais, porque a
- * distância proporcional deixaria calcular o R$ dos colegas a partir do próprio valor.
+ * de cada um marcadas na própria raia. Sem `valores` (vendedor): distância relativa a quem mais vendeu
+ * (`avanco`, líder = 100), sem o R$ dos colegas.
  */
 function Pista({ linhas, pctMinimo, valores, cfg }: { linhas: Corredor[]; pctMinimo: number | null; valores: boolean; cfg: NiveisConfig }) {
   const [largou, setLargou] = useState(false)
@@ -141,7 +141,7 @@ function Pista({ linhas, pctMinimo, valores, cfg }: { linhas: Corredor[]; pctMin
         const ehLider = l.user_id === lider
         const elegivel = pctMinimo != null && p >= Number(pctMinimo)
         const nivel = niveis.filter(n => p >= n.pctBase).pop()
-        const avanco = valores ? pos(Number(l.vendido)) : p > 0 ? `${((linhas.length - i) / linhas.length) * 92}%` : '0%'
+        const avanco = valores ? pos(Number(l.vendido)) : `${Number(l.avanco) * 0.92}%`
         return (
           <li key={l.user_id} className={cn('rounded-xl border p-2 transition-colors sm:p-3', l.eu && 'border-primary/50 bg-primary/5', ehLider && 'border-amber-500/60 bg-amber-500/5')}>
             <div className="mb-3 flex items-center gap-2 text-sm">
