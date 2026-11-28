@@ -138,4 +138,17 @@ describe('Papel vendedor e metas', () => {
     expect(existente).toMatch(/Não foi possível criar o login/)
     expect(fraca === undefined || fraca === existente).toBe(true)   // senha fraca só falha se o Auth local exigir força
   })
+
+  // por último: remove o Bruno
+  it('excluir vendedor: só admin; some da corrida, perde a meta e o vínculo com o Bling', async () => {
+    const negado = await a.client.rpc('fn_remover_membro', { p_org: o.orgId, p_user: b.userId })
+    expect(negado.error).not.toBeNull()
+    ok(await o.client.rpc('fn_remover_membro', { p_org: o.orgId, p_user: b.userId }))
+    const r = ok(await o.client.rpc('fn_corrida_vendedores', { p_org: o.orgId, p_competencia: mes })) as any[]
+    expect(r.map(x => x.nome)).toEqual(['Ana'])
+    expect(ok(await admin.from('metas_vendedor').select('id').eq('user_id', b.userId))).toEqual([])
+    const mapa = ok(await admin.from('integracao_mapeamentos').select('interno_id').eq('organizacao_id', o.orgId).eq('external_id', '222')) as any[]
+    expect(mapa).toEqual([{ interno_id: null }])
+    expect(ok(await b.client.from('membros').select('papel').eq('user_id', b.userId))).toEqual([])
+  })
 })

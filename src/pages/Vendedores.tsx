@@ -4,14 +4,14 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Crown, Flag, Gift, RefreshCw, Save, Trophy, UserPlus } from 'lucide-react'
+import { Check, Crown, Flag, Gift, RefreshCw, Save, Trash2, Trophy, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase, rpc, unwrap, edge } from '@/lib/supabase'
 import { useOrg } from '@/contexts/org'
 import { brl, hoje, inicioMes, mesAno, pct } from '@/lib/format'
 import { andamento, comissaoDaMeta, NIVEIS_PADRAO, niveisDaMeta, type NiveisConfig } from '@/lib/metas'
 import { cn } from '@/lib/utils'
-import { Aviso, Carregando, Erro, Kpi, PageHeader, Spinner, Vazio } from '@/components/common'
+import { Aviso, Carregando, Confirmar, Erro, Kpi, PageHeader, Spinner, Vazio } from '@/components/common'
 import { Campo, EntradaValor, Seletor } from '@/components/form'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -316,7 +316,13 @@ export function CadastroVendedores() {
     queryFn: async () => unwrap(await supabase.from('integracoes').select('id, status').eq('organizacao_id', org!.id)) as any[] })
   const vendedores = (membros.data ?? []).filter(m => m.papel === 'vendedor')
   const [novo, setNovo] = useState({ nome: '', email: '', senha: '' })
+  const [excluir, setExcluir] = useState<any | null>(null)
 
+  const remover = useMutation({
+    mutationFn: (u: string) => rpc('fn_remover_membro', { p_org: org!.id, p_user: u }),
+    onSuccess: () => { toast.success('Vendedor excluído.'); setExcluir(null); membros.refetch(); mapas.refetch(); qc.invalidateQueries({ queryKey: ['corrida'] }) },
+    onError: (e: Error) => { toast.error(e.message); setExcluir(null) },
+  })
   const criar = useMutation({
     mutationFn: () => edge('criar-vendedor', { organizacao_id: org!.id, ...novo }),
     onSuccess: () => { toast.success(`Login criado. Passe o e-mail e a senha inicial para ${novo.nome}.`); setNovo({ nome: '', email: '', senha: '' }); membros.refetch() },
@@ -350,9 +356,25 @@ export function CadastroVendedores() {
             <Campo rotulo="Senha inicial" ajuda="Mínimo 8 caracteres." className="w-full sm:w-48"><Input type="text" required minLength={8} autoComplete="new-password" value={novo.senha} onChange={e => setNovo({ ...novo, senha: e.target.value })} /></Campo>
             <Button type="submit" className="max-sm:w-full" disabled={criar.isPending}>{criar.isPending ? <Spinner /> : <UserPlus />}Criar login</Button>
           </form>
-          <p className="mt-3 text-xs text-muted-foreground">Para remover um vendedor ou mudar o papel, use <Link className="underline" to="/config/usuarios">Usuários</Link>. Esqueceu a senha? O vendedor usa "Esqueci a senha" na tela de login.</p>
+          <p className="mt-3 text-xs text-muted-foreground">Para mudar o papel, use <Link className="underline" to="/config/usuarios">Usuários</Link>. Esqueceu a senha? O vendedor usa "Esqueci a senha" na tela de login.</p>
         </CardContent>
       </Card>
+      <Card>
+        <CardHeader><CardTitle>Logins de vendedores</CardTitle></CardHeader>
+        <CardContent className="space-y-2">
+          {membros.isLoading ? <Carregando linhas={3} /> : !vendedores.length
+            ? <Vazio titulo="Nenhum vendedor cadastrado" descricao="Crie o primeiro login acima." />
+            : vendedores.map(v => (
+              <div key={v.user_id} className="flex items-center gap-2 border-b py-2 last:border-0">
+                <span className="min-w-0 flex-1 truncate text-sm">{v.nome || v.email} <span className="text-xs text-muted-foreground">{v.nome && v.email}</span></span>
+                <Button size="icon-sm" variant="ghost" aria-label={`Excluir ${v.nome || v.email}`} onClick={() => setExcluir(v)}><Trash2 /></Button>
+              </div>
+            ))}
+        </CardContent>
+      </Card>
+      <Confirmar aberto={!!excluir} titulo="Excluir vendedor?" perigo textoBotao="Excluir" carregando={remover.isPending}
+        descricao={`${excluir?.nome || excluir?.email} perde o acesso, as metas e sai da corrida de todos os meses. As vendas continuam no sistema.`}
+        onFechar={() => setExcluir(null)} onConfirmar={() => remover.mutate(excluir.user_id)} />
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle>Vendedores do Bling</CardTitle>
