@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ban, Check, CheckCheck, FileUp, Paperclip, Pencil, Plus, Sparkles, Trash2, Wallet, X } from 'lucide-react'
@@ -6,7 +6,7 @@ import { toast } from 'sonner'
 import { supabase, rpc, unwrap, edge } from '@/lib/supabase'
 import { useOrg, useEmpresaPadrao } from '@/contexts/org'
 import { useCanais, useCategorias, useCentros, useContasBancarias, useContatos, opcoes, opcoesCategoria } from '@/hooks/lookups'
-import { brl, data, hoje } from '@/lib/format'
+import { brl, data, diffDias, hoje } from '@/lib/format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -17,6 +17,7 @@ import { Confirmar, Erro, PageHeader, Spinner, Status } from '@/components/commo
 import { traduzirErro } from '@/components/CrudPage'
 import { cn } from '@/lib/utils'
 import { ImportarContas } from '@/components/ImportarContas'
+import { PainelContas } from '@/components/PainelContas'
 import { separarExclusaoLote } from '@/lib/contasLote'
 
 export interface Titulo {
@@ -42,7 +43,11 @@ export default function Contas() {
   const filtroCat = sp.get('categoria') ?? ''
   const filtroContato = sp.get('contato') ?? ''
   const usarPeriodo = sp.get('periodo') !== 'todos'
-  const setFiltro = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n, { replace: true }) }
+  // intervalo de vencimento escolhido no painel (uma semana, 7 dias): vale no lugar do período do topo
+  const de = sp.get('de') ?? '', ate = sp.get('ate') ?? ''
+  const setFiltros = (f: Record<string, string>) => { const n = new URLSearchParams(sp); for (const [k, v] of Object.entries(f)) { if (v) n.set(k, v); else n.delete(k) } setSp(n, { replace: true }) }
+  const setFiltro = (k: string, v: string) => setFiltros({ [k]: v })
+  const lista = useRef<HTMLDivElement>(null)
 
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [form, setForm] = useState<Partial<Titulo> | null>(null)
@@ -55,7 +60,7 @@ export default function Contas() {
   const [importar, setImportar] = useState(false)
 
   const q = useQuery({
-    queryKey: ['titulos', org?.id, tipo, filtroStatus, filtroCat, filtroContato, usarPeriodo, periodo, empresaIds],
+    queryKey: ['titulos', org?.id, tipo, filtroStatus, filtroCat, filtroContato, usarPeriodo, periodo, empresaIds, de, ate],
     enabled: !!org,
     queryFn: async () => {
       let x = supabase.from('titulos').select('*, contatos(nome), plano_contas(codigo, nome)').eq('organizacao_id', org!.id).eq('tipo', tipo)
@@ -65,7 +70,8 @@ export default function Contas() {
       if (filtroStatus === 'vencidas') x = x.in('status', ['aberto', 'parcial']).lt('data_vencimento', hoje())
       if (filtroStatus === 'pagas') x = x.eq('status', 'pago')
       if (filtroStatus === 'canceladas') x = x.eq('status', 'cancelado')
-      if (usarPeriodo && filtroStatus !== 'vencidas') x = x.gte('data_vencimento', periodo.inicio).lte('data_vencimento', periodo.fim)
+      if (de && ate) x = x.gte('data_vencimento', de).lte('data_vencimento', ate)
+      else if (usarPeriodo && filtroStatus !== 'vencidas') x = x.gte('data_vencimento', periodo.inicio).lte('data_vencimento', periodo.fim)
       if (filtroCat) x = x.eq('categoria_id', filtroCat)
       if (filtroContato) x = x.eq('contato_id', filtroContato)
       return unwrap(await x) as Titulo[]
@@ -140,13 +146,24 @@ export default function Contas() {
   const titulo = tipo === 'pagar' ? 'Contas a pagar' : 'Contas a receber'
 
   const colunas: Coluna<Titulo>[] = [
-    { id: 'venc', titulo: 'Vencimento', celula: t => data(t.data_vencimento), valor: t => t.data_vencimento },
+    { id: 'venc', titulo: 'Vencimento', valor: t => t.data_vencimento, celula: t => {
+      const dias = ['aberto', 'parcial'].includes(t.status) ? diffDias(hoje(), t.data_vencimento) : null
+      return (
+        <div className="whitespace-nowrap">
+          <div>{data(t.data_vencimento)}</div>
+          {dias != null && <div className="text-xs text-muted-foreground">{dias === 0 ? 'hoje' : dias < 0 ? `há ${-dias} dia${dias === -1 ? '' : 's'}` : `em ${dias} dia${dias === 1 ? '' : 's'}`}</div>}
+        </div>
+      )
+    } },
     { id: 'desc', titulo: 'Descrição', valor: t => t.descricao, celula: t => {
       const s = sugDe(t.id)
+      // o nome do contato só aparece quando acrescenta algo à descrição
+      const detalhe = [t.contatos?.nome && t.contatos.nome.trim().toLowerCase() !== t.descricao.trim().toLowerCase() && t.contatos.nome,
+        t.documento && `doc ${t.documento}`, t.origem !== 'manual' && t.origem, (t as any).liquidado_pre_corte && 'quitado antes do corte do caixa'].filter(Boolean).join(' · ')
       return (
         <div className="min-w-48">
           <div className="font-medium">{t.descricao}</div>
-          <div className="text-xs text-muted-foreground">{t.contatos?.nome ?? ''}{t.documento ? ` · doc ${t.documento}` : ''}{t.origem !== 'manual' ? ` · ${t.origem}` : ''}{(t as any).liquidado_pre_corte ? ' · quitado antes do corte do caixa' : ''}</div>
+          {detalhe && <div className="text-xs text-muted-foreground">{detalhe}</div>}
           {s && podeEscrever && (
             <div className="mt-1 flex flex-wrap items-center gap-1 rounded-md bg-primary/5 px-2 py-1 text-xs" onClick={e => e.stopPropagation()}>
               <Sparkles className="size-3 text-primary" />IA sugere <b>{s.sugestao.categoria}</b> ({Math.round(s.confianca * 100)}%)
@@ -187,8 +204,10 @@ export default function Contas() {
           <Button variant="outline" onClick={() => setImportar(true)}><FileUp />Importar planilha</Button>
           <Button onClick={() => setForm({ tipo })}><Plus />Nova conta a {tipo}</Button>
         </>} />
-      <DataTable colunas={colunas} linhas={linhas} carregando={q.isLoading} selecao={podeEscrever ? sel : undefined} onSelecao={setSel}
-        exportar={{ nome: `contas-a-${tipo}`, titulo, subtitulo: `Vencimentos de ${data(periodo.inicio)} a ${data(periodo.fim)}` }}
+      {/* clicar em um bloco do painel filtra a lista e leva até ela */}
+      <PainelContas tipo={tipo} filtros={sp} onFiltro={f => { setFiltros(f); lista.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
+      <div ref={lista} className="scroll-mt-4"><DataTable colunas={colunas} linhas={linhas} carregando={q.isLoading} selecao={podeEscrever ? sel : undefined} onSelecao={setSel}
+        exportar={{ nome: `contas-a-${tipo}`, titulo, subtitulo: `Vencimentos de ${data(de && ate ? de : periodo.inicio)} a ${data(de && ate ? ate : periodo.fim)}` }}
         acoesSelecao={<>
           <Button size="sm" onClick={() => setLote(true)}><CheckCheck />Baixar em lote</Button>
           <Button size="sm" variant="outline" onClick={() => categorizarIA.mutate()} disabled={categorizarIA.isPending}>{categorizarIA.isPending ? <Spinner /> : <Sparkles />}Categorizar com IA</Button>
@@ -200,11 +219,13 @@ export default function Contas() {
           <Seletor aria-label="Categoria" className="w-auto max-w-56" value={filtroCat} onChange={e => setFiltro('categoria', e.target.value)} vazio="Todas as categorias"
             opcoes={opcoesCategoria(cats.data)} />
           <Seletor aria-label="Contato" className="w-auto max-w-48" value={filtroContato} onChange={e => setFiltro('contato', e.target.value)} vazio={tipo === 'pagar' ? 'Todos os fornecedores' : 'Todos os clientes'} opcoes={opcoes(contatos.data)} />
-          <Seletor aria-label="Período" className="w-auto" value={usarPeriodo ? 'p' : 'todos'} onChange={e => setFiltro('periodo', e.target.value === 'todos' ? 'todos' : '')}
-            opcoes={[{ value: 'p', label: 'Vencimento no período' }, { value: 'todos', label: 'Qualquer vencimento' }]} />
+          {de && ate
+            ? <Button variant="secondary" size="sm" onClick={() => setFiltros({ de: '', ate: '' })} aria-label="Remover filtro de vencimento">Vencimento de {data(de).slice(0, 5)} a {data(ate).slice(0, 5)}<X /></Button>
+            : <Seletor aria-label="Período" className="w-auto" value={usarPeriodo ? 'p' : 'todos'} onChange={e => setFiltro('periodo', e.target.value === 'todos' ? 'todos' : '')}
+              opcoes={[{ value: 'p', label: 'Vencimento no período' }, { value: 'todos', label: 'Qualquer vencimento' }]} />}
         </>}
         vazio={<div className="rounded-xl border border-dashed p-10 text-center text-sm text-muted-foreground">Nenhuma conta encontrada com esses filtros.</div>}
-      />
+      /></div>
       {form && <TituloForm inicial={form} onFechar={() => setForm(null)} />}
       {importar && <ImportarContas tipo={tipo} onFechar={() => setImportar(false)} />}
       {baixa && <BaixaDialog titulo={baixa} onFechar={() => setBaixa(null)} />}
