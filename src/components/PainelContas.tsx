@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { rpc } from '@/lib/supabase'
 import { useOrg } from '@/contexts/org'
 import { brl, data, hoje, pct, somaDias } from '@/lib/format'
-import { caixaApos, cobertura, type PainelContasDados, type Ranking } from '@/lib/contasPainel'
+import { caixaApos, cobertura, type PainelContasDados } from '@/lib/contasPainel'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Carregando, Erro, Kpi } from '@/components/common'
 import { Button } from '@/components/ui/button'
@@ -98,20 +98,23 @@ export function PainelContas({ tipo, filtros, onFiltro }: { tipo: 'pagar' | 'rec
   )
 }
 
-/** Lista ordenada por valor em aberto; a barra separa a parte vencida (vermelha) da que ainda vai vencer. */
-function RankingCard({ titulo, itens, total, ativo, onItem }: { titulo: string; itens: Ranking[]; total: number; ativo: string | null; onItem: (id: string) => void }) {
+/** Lista ordenada por valor; a barra separa a parte vencida (vermelha), quando houver. Também usada no painel de Vendas. */
+export function RankingCard<T extends { id: string | null; nome: string; valor: number; vencido?: number; qtd: number }>({ titulo, itens, total, ativo, onItem, vazio = 'Nada em aberto.',
+  sub = i => `${contas(i.qtd)} · ${pct(total > 0 ? Number(i.valor) / total * 100 : 0, 0)} do total` }: {
+  titulo: string; itens: T[]; total: number; ativo?: string | null; onItem?: (id: string) => void; vazio?: string; sub?: (i: T) => string
+}) {
   const max = Math.max(1, ...itens.map(i => Number(i.valor)))
   return (
     <Card>
       <CardHeader><CardTitle>{titulo}</CardTitle></CardHeader>
       <CardContent className="space-y-0.5">
-        {!itens.length ? <p className="text-sm text-muted-foreground">Nada em aberto.</p> : itens.slice(0, 5).map(i => {
-          const valor = Number(i.valor), vencido = Number(i.vencido)
+        {!itens.length ? <p className="text-sm text-muted-foreground">{vazio}</p> : itens.slice(0, 5).map((i, n) => {
+          const valor = Number(i.valor), vencido = Number(i.vencido ?? 0), clicavel = !!i.id && !!onItem
           return (
-            <button key={i.id ?? 'sem'} type="button" disabled={!i.id} onClick={() => i.id && onItem(i.id)} aria-pressed={!!i.id && ativo === i.id}
-              title={i.id ? 'Clique para ver na lista' : undefined}
+            <button key={i.id ?? `sem-${n}`} type="button" disabled={!clicavel} onClick={() => clicavel && onItem!(i.id!)} aria-pressed={clicavel && ativo === i.id}
+              title={clicavel ? 'Clique para ver na lista' : undefined}
               className={cn('block w-full rounded-lg px-2 py-1.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
-                i.id && 'cursor-pointer hover:bg-muted/50', i.id && ativo === i.id && 'bg-muted ring-1 ring-border')}>
+                clicavel && 'cursor-pointer hover:bg-muted/50', clicavel && ativo === i.id && 'bg-muted ring-1 ring-border')}>
               <span className="flex items-baseline justify-between gap-3 text-sm">
                 <span className="min-w-0 truncate">{i.nome}</span>
                 <span className="font-semibold tabular whitespace-nowrap">{brl(valor)}</span>
@@ -121,7 +124,7 @@ function RankingCard({ titulo, itens, total, ativo, onItem }: { titulo: string; 
                 {valor - vencido > 0 && <span className="h-full rounded-full bg-primary" style={{ width: `${((valor - vencido) / max) * 100}%` }} />}
               </span>
               <span className="mt-1 flex justify-between gap-3 text-[11px] text-muted-foreground">
-                <span>{contas(i.qtd)} · {pct(total > 0 ? valor / total * 100 : 0, 0)} do total</span>
+                <span>{sub(i)}</span>
                 {vencido > 0 && <span className="text-negativo tabular">{brl(vencido)} vencido</span>}
               </span>
             </button>

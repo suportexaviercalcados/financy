@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Ban, Eye, Plus, Trash2, Undo2 } from 'lucide-react'
+import { AlertTriangle, Ban, Eye, Plus, Trash2, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { supabase, rpc, unwrap } from '@/lib/supabase'
 import { useEmpresaPadrao, useOrg } from '@/contexts/org'
@@ -14,23 +14,29 @@ import { DataTable, type Coluna } from '@/components/DataTable'
 import { Campo, EntradaValor, Grade, Seletor } from '@/components/form'
 import { Confirmar, Erro, PageHeader, Spinner, Status } from '@/components/common'
 import { Switch } from '@/components/ui/switch'
+import { PainelVendas, type FiltroVendas } from '@/components/PainelVendas'
 
 export default function Vendas() {
   const { org, empresaIds, periodo, podeEscrever } = useOrg()
   const qc = useQueryClient()
   const canais = useCanais()
-  const [canal, setCanal] = useState('')
+  // filtros da lista; o painel do topo também os define (clicar em um dia, vendedor ou canal)
+  const [filtro, setFiltro] = useState<FiltroVendas>({})
+  const lista = useRef<HTMLDivElement>(null)
+  // intervalo escolhido no gráfico só vale enquanto estiver dentro do período do topo
+  const dia = filtro.de && filtro.ate && filtro.de >= periodo.inicio && filtro.ate <= periodo.fim ? { de: filtro.de, ate: filtro.ate } : null
   const [nova, setNova] = useState(false)
   const [ver, setVer] = useState<any | null>(null)
   const [cancelar, setCancelar] = useState<any | null>(null)
   const q = useQuery({
-    queryKey: ['vendas', org?.id, empresaIds, periodo, canal],
+    queryKey: ['vendas', org?.id, empresaIds, periodo, filtro.canal, filtro.vendedor?.id, dia?.de, dia?.ate],
     enabled: !!org,
     queryFn: async () => {
       let x = supabase.from('vendas').select('*, canais_venda(nome), contatos(nome)').eq('organizacao_id', org!.id)
-        .gte('data_venda', periodo.inicio).lte('data_venda', periodo.fim).order('data_venda', { ascending: false }).limit(3000)
+        .gte('data_venda', dia?.de ?? periodo.inicio).lte('data_venda', dia?.ate ?? periodo.fim).order('data_venda', { ascending: false }).limit(3000)
       if (empresaIds) x = x.in('empresa_id', empresaIds)
-      if (canal) x = x.eq('canal_id', canal)
+      if (filtro.canal) x = x.eq('canal_id', filtro.canal)
+      if (filtro.vendedor) x = filtro.vendedor.externos ? x.in('vendedor_externo', filtro.vendedor.externos) : x.is('vendedor_externo', null)
       return unwrap(await x) as any[]
     },
   })
@@ -64,9 +70,16 @@ export default function Vendas() {
     <div>
       <PageHeader titulo="Vendas" descricao="Cada venda gera automaticamente CMV, taxas, comissões e recebíveis — e reflete no fluxo de caixa, DRE, DFC e dashboard."
         acoes={podeEscrever && <Button onClick={() => setNova(true)}><Plus />Nova venda</Button>} />
-      <DataTable colunas={colunas} linhas={q.data} carregando={q.isLoading} onLinha={setVer}
-        exportar={{ nome: 'vendas', titulo: 'Vendas', subtitulo: `${data(periodo.inicio)} a ${data(periodo.fim)}` }}
-        barra={<Seletor aria-label="Canal" className="w-auto" value={canal} onChange={e => setCanal(e.target.value)} vazio="Todos os canais" opcoes={opcoes(canais.data)} />} />
+      {/* clicar em um bloco do painel filtra a lista e leva até ela */}
+      <PainelVendas filtro={{ ...filtro, de: dia?.de, ate: dia?.ate }} onFiltro={f => { setFiltro(f); lista.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }} />
+      <div ref={lista} className="scroll-mt-4"><DataTable colunas={colunas} linhas={q.data} carregando={q.isLoading} onLinha={setVer}
+        exportar={{ nome: 'vendas', titulo: 'Vendas', subtitulo: `${data(dia?.de ?? periodo.inicio)} a ${data(dia?.ate ?? periodo.fim)}` }}
+        barra={<>
+          <Seletor aria-label="Canal" className="w-auto" value={filtro.canal ?? ''} onChange={e => setFiltro({ ...filtro, canal: e.target.value || undefined })} vazio="Todos os canais" opcoes={opcoes(canais.data)} />
+          {dia && <Button variant="secondary" size="sm" aria-label="Remover filtro de data" onClick={() => setFiltro({ ...filtro, de: undefined, ate: undefined })}>
+            {dia.de === dia.ate ? `Dia ${data(dia.de).slice(0, 5)}` : `De ${data(dia.de).slice(0, 5)} a ${data(dia.ate).slice(0, 5)}`}<X /></Button>}
+          {filtro.vendedor && <Button variant="secondary" size="sm" aria-label="Remover filtro de vendedor" onClick={() => setFiltro({ ...filtro, vendedor: undefined })}>{filtro.vendedor.nome}<X /></Button>}
+        </>} /></div>
       {nova && <NovaVenda onFechar={() => setNova(false)} />}
       {ver && <DetalheVenda venda={ver} onFechar={() => setVer(null)} />}
       <Confirmar aberto={!!cancelar} titulo="Cancelar venda?" perigo textoBotao="Cancelar venda" carregando={cancelarM.isPending}
