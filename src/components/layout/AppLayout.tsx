@@ -194,7 +194,7 @@ function Alertas() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alertas'] }),
   })
   const gerar = useMutation({
-    mutationFn: () => rpc('fn_gerar_alertas', { p_org: org!.id }),
+    mutationFn: async () => { await rpc('fn_gerar_alertas', { p_org: org!.id }); await rpc('fn_verificar_saude', { p_org: org!.id }) },
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alertas'] }),
   })
   const n = q.data?.length ?? 0

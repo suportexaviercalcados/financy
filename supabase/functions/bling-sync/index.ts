@@ -186,7 +186,7 @@ async function contatoId(c: Contexto, contato: any): Promise<string | null> {
 }
 
 /** Importa (ou cancela) um pedido de venda do Bling. Retorna true se criou/alterou algo. */
-async function importarPedido(c: Contexto, resumo: any, cache: { formas: Map<string, string | null>; lojas: Map<string, string | null>; formaPadrao: string; canalPadrao: string }) {
+async function importarPedido(c: Contexto, resumo: any, cache: Awaited<ReturnType<typeof cacheVendas>>) {
   const externo = String(resumo.id)
   const { data: existente } = await c.svc.from('vendas').select('id, status, situacao_externa').eq('organizacao_id', c.org)
     .eq('origem', 'bling').eq('external_id', externo).maybeSingle()
@@ -207,6 +207,8 @@ async function importarPedido(c: Contexto, resumo: any, cache: { formas: Map<str
   // entram quando mudarem para um status permitido (a sincronização incremental vê a alteração).
   const permitidas: number[] = c.integ.config?.situacoes_importar ?? SITUACOES_IMPORTAR_PADRAO
   if (existente || !permitidas.includes(situacao)) return false
+  // pedido já ignorado por não ter valor a receber: não busca de novo (só se o total na listagem passou a ser maior que zero)
+  if (cache.ignorados.has(externo) && !(Number(resumo.total) > 0)) return false
 
   const { data: d } = await c.api.get<{ data: any }>(`/pedidos/vendas/${externo}`)
   if (!d) return false
@@ -242,6 +244,12 @@ async function importarPedido(c: Contexto, resumo: any, cache: { formas: Map<str
     // cartão: prazo do recebível vem da taxa do canal (adquirente); demais: vencimento do Bling
     return { forma_pagamento_id: forma, valor: p.valor, parcelas: 1, data_vencimento: cartao ? undefined : (p.dataVencimento || d.data) }
   })
+  // total R$ 0,00 (troca, brinde, 100% de desconto): não é venda. Avisa uma vez e não tenta de novo a cada sincronização.
+  if (!pagamentos.length) {
+    cache.ignorados.add(externo)
+    await c.logar('aviso', `Pedido ${d.numero} sem valor a receber (total R$ 0,00): ignorado.`, { pedido: externo, ignorado: true })
+    return false
+  }
 
   const { error } = await c.svc.rpc('fn_registrar_venda', { p: {
     organizacao_id: c.org, empresa_id: c.integ.empresa_id,
@@ -272,7 +280,11 @@ async function cacheVendas(c: Contexto) {
       { onConflict: 'organizacao_id,nome' }).select('id').single()
     canalPadrao = data!.id
   }
-  return { formas, lojas, formaPadrao, canalPadrao: canalPadrao! }
+  // ponytail: lembra os ignorados pelo próprio log (últimos 70 dias cobrem a janela da conciliação); tabela própria se passar de 1000
+  const { data: ign } = await c.svc.from('sync_logs').select('pedido:detalhes->>pedido').eq('organizacao_id', c.org)
+    .eq('nivel', 'aviso').eq('detalhes->>ignorado', 'true').gte('created_at', new Date(Date.now() - 70 * 86400_000).toISOString())
+  const ignorados = new Set<string>((ign ?? []).map((l: any) => l.pedido))
+  return { formas, lojas, formaPadrao, canalPadrao: canalPadrao!, ignorados }
 }
 
 async function syncVendas(c: Contexto) {
