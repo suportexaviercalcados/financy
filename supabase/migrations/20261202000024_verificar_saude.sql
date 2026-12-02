@@ -43,9 +43,10 @@ begin
              group by regexp_replace(left(mensagem, 160), '\d+', '#', 'g') order by 1 desc limit 5) e
     having sum(e.n) > 0
     union all
-    -- Rotinas agendadas do servidor com falha
+    -- Rotinas agendadas do servidor com falha. Só contagem e nome: a mensagem de erro é da plataforma
+    -- inteira e pode citar dados de outra organização.
     select 'rotinas', 'critico', count(*) || ' falha(s) nas rotinas automáticas nas últimas 24h',
-           string_agg(distinct j.jobname, ', ') || ': ' || left(max(d.return_message), 200), 'dia'
+           'Rotina(s): ' || string_agg(distinct j.jobname, ', ') || '.', 'dia'
       from cron.job_run_details d join cron.job j using (jobid)
      where j.jobname like 'financy-%' and d.status = 'failed' and d.start_time > now() - interval '24 hours'
     having count(*) > 0
